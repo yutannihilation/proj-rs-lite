@@ -91,6 +91,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.define("CMAKE_CXX_FLAGS", flags);
     }
 
+    if target == "wasm32-unknown-unknown" {
+        // wasm32-unknown-unknown has no libc or C++ runtime of its own, so the
+        // C/C++ side is compiled against the wasi-sdk sysroot (wasi-libc +
+        // libc++/libc++abi/libunwind) and linked into the Rust module as plain
+        // static archives. The few WASI syscalls wasi-libc still wants are
+        // defined in Rust (see src/wasi_shim.rs), so the final module has no
+        // `wasi_snapshot_preview1` or `env` imports.
+        let wasi_sdk = wasi_sdk_path()?;
+        config.define(
+            "CMAKE_TOOLCHAIN_FILE",
+            wasi_sdk
+                .join("share")
+                .join("cmake")
+                .join("wasi-sdk-p1.cmake")
+                .display()
+                .to_string(),
+        );
+        config.define("WASI_SDK_PREFIX", wasi_sdk.display().to_string());
+        // - -fwasm-exceptions: PROJ throws and catches C++ exceptions internally.
+        // - -wasm-use-legacy-eh=false: wasi-sdk's prebuilt libc++abi/libunwind use
+        //   the standardized (exnref) proposal, so PROJ's objects must match.
+        // - _WASI_EMULATED_*: opt in to wasi-libc's emulation of mmap/getpid/
+        //   signal/clock APIs referenced by PROJ and SQLite headers.
+        let flags =
+            format!("-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false {WASI_EMULATION_DEFINES}");
+        config.define("CMAKE_C_FLAGS", &flags);
+        config.define("CMAKE_CXX_FLAGS", &flags);
+
+        let libdir = wasi_sdk
+            .join("share")
+            .join("wasi-sysroot")
+            .join("lib")
+            .join("wasm32-wasip1");
+        // The exception-enabled C++ runtime lives in the `eh` subdirectory.
+        println!(
+            "cargo:rustc-link-search=native={}",
+            libdir.join("eh").display()
+        );
+        println!("cargo:rustc-link-search=native={}", libdir.display());
+        for lib in [
+            "c++",
+            "c++abi",
+            "unwind",
+            "c",
+            "wasi-emulated-mman",
+            "wasi-emulated-getpid",
+            "wasi-emulated-signal",
+            "wasi-emulated-process-clocks",
+        ] {
+            println!("cargo:rustc-link-lib=static={lib}");
+        }
+    }
+
     if target.contains("msvc") {
         config.profile("Release");
 
@@ -130,6 +183,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+const WASI_EMULATION_DEFINES: &str = "-D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID \
+    -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS";
+
+fn wasi_sdk_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
+    let path = env::var_os("WASI_SDK_PATH").map(PathBuf::from).ok_or(
+        "WASI_SDK_PATH is not set; building for wasm32-unknown-unknown needs wasi-sdk \
+         (33 or later, for the exception-enabled libc++)",
+    )?;
+    if !path.join("share").join("wasi-sysroot").exists() {
+        return Err(format!("WASI_SDK_PATH={} has no share/wasi-sysroot", path.display()).into());
+    }
+    Ok(path)
 }
 
 fn find_in_path(name: &str) -> Option<PathBuf> {

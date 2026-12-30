@@ -233,6 +233,11 @@ impl Drop for Proj {
 }
 
 fn create_context() -> Result<*mut PJ_CONTEXT, ProjError> {
+    // wasm32-unknown-unknown has no runtime that runs C++ static constructors
+    // for us, so make sure they have run before the first call into PROJ.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    proj_sys::init();
+
     let ctx = unsafe { proj_context_create() };
     if ctx.is_null() {
         return Err(ProjError::ContextCreation);
