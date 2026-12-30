@@ -2,9 +2,13 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 extern crate libsqlite3_sys;
 extern crate link_cplusplus;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod wasi_shim;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub use wasi_shim::init;
 
 use core::ffi::{c_char, c_double, c_int, c_void};
 use core::mem::size_of;

@@ -9,14 +9,26 @@ Can a Rust crate that wraps **PROJ** be built and run in a web browser?
 
 ## Result
 
-Short answer: partially.
+Short answer: yes, as of late 2026.
 
-- It **does run in browsers** ([demo](https://yutannihilation.github.io/proj-rs-lite/)).
-- But it does **not run as a clean, standalone browser module**.
-- It still needs browser-side runtime shims for imports like `wasi_snapshot_preview1` and `env`.
+There are two web builds in this repository:
 
-So this experiment is a practical success, but architecturally a partial failure.
-Please refer to [`docs/web-build.md`](docs/web-build.md) for the details about build configurations.
+| | `wasm32-unknown-emscripten` | `wasm32-unknown-unknown` |
+|---|---|---|
+| Status | Deployed [demo](https://yutannihilation.github.io/proj-rs-lite/) | Works; see [`web/bindgen`](web/bindgen) |
+| JS glue | Hand-written loader + `env` / `wasi_snapshot_preview1` shim modules | Plain `wasm-bindgen` output, no shims |
+| C/C++ toolchain | Emsdk | wasi-sdk (sysroot only; the target stays `wasm32-unknown-unknown`) |
+| Build notes | [`docs/web-build.md`](docs/web-build.md) | [`docs/web-build-unknown.md`](docs/web-build-unknown.md) |
+
+The Emscripten build came first and was only a partial success: it runs in
+browsers, but not as a clean, standalone module, because it needs browser-side
+runtime shims for imports like `wasi_snapshot_preview1` and `env`. The sections
+below describe that build.
+
+The `wasm32-unknown-unknown` build removes the shims. It became practical once
+wasi-sdk started shipping a C++ runtime with exception support, which lets PROJ
+be compiled unmodified against wasi-libc and linked straight into a
+`wasm-bindgen` module.
 
 ## Why this happened
 
@@ -28,15 +40,16 @@ The main reason is that PROJ is a large C++ codebase, not an amalgamated C libra
 
 ## Why `wasm32-unknown-emscripten`
 
-We also tried `wasm32-unknown-unknown`.
+We also tried `wasm32-unknown-unknown` at the time (early 2026), with a hand-assembled libc shim.
 In practice, we ended up with the same class of runtime gap (host imports that need browser-side support), plus more fragile integration.
 
-So the current project uses `wasm32-unknown-emscripten` as the more workable path.
+So the deployed demo uses `wasm32-unknown-emscripten`, which was the more workable path then.
+See [`docs/web-build-unknown.md`](docs/web-build-unknown.md) for the approach that works now.
 
 ## Current status
 
-- Browser demo works with shim modules.
-- CI and GitHub Pages publish this shim-based setup.
+- The Emscripten browser demo works with shim modules; GitHub Pages publishes that setup.
+- The `wasm32-unknown-unknown` build works without shims and is built and smoke-tested in CI.
 
 ## Usage
 
@@ -68,7 +81,7 @@ println!("{xy:?} {xyz:?}");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-### Rust (WASM entrypoint)
+### Rust (WASM entrypoint, `wasm32-unknown-emscripten`)
 
 ```rust
 #[unsafe(no_mangle)]
@@ -79,12 +92,28 @@ pub extern "C" fn transform2_known_crs_raw(
     out_xy_ptr: *mut f64,
 ) -> i32 {
     // Returns 0 on success, non-zero on error.
-    // See proj-lite-web/src/lib.rs for the full implementation.
+    // See proj-lite-web/src/raw.rs for the full implementation.
     // ...
 }
 ```
 
-### JavaScript (browser)
+### JavaScript (browser, `wasm32-unknown-unknown` + wasm-bindgen)
+
+```js
+import init, { Transformer, transform2_known_crs } from "./pkg/proj_lite_web.js";
+
+await init();
+
+console.log(transform2_known_crs("EPSG:2230", "EPSG:26946", 4760096.421921, 3744293.729449));
+
+// Reuse one transformation for many points: [x0, y0, x1, y1, ...] in place.
+const tf = new Transformer("EPSG:4326", "EPSG:3857");
+const coords = new Float64Array([139.7671, 35.6812, 135.5, 34.7]);
+tf.transform2_batch(coords);
+tf.free();
+```
+
+### JavaScript (browser, `wasm32-unknown-emscripten`)
 
 ```js
 import * as env from "./npm/env.js"; // Emscripten libc/syscall shim module

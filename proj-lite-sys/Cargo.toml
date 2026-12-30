@@ -9,9 +9,12 @@ exclude = [
 
 [dependencies]
 link-cplusplus = "1.0"
-
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 libsqlite3-sys = { version = "0.35", features = ["bundled"] }
+
+# wasm32-unknown-unknown has no default C++ standard library; the wasi-sdk
+# sysroot linked by build.rs provides libc++.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+link-cplusplus = { version = "1.0", features = ["libc++"] }
 
 [build-dependencies]
 cmake = "0.1"
